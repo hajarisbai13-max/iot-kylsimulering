@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10191b">
+  <title>Kylvakt · IoT-simulering</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="src/app.js"></script>
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Kylvakt"><span class="brand-mark">❄</span><span>Kylvakt <small>UTBILDNINGSLABB</small></span></a>
+      <div class="top-meta"><span class="local-badge"><i></i> SIMULERING · LOKALT</span><span class="store-name">LIVSMEDELSBUTIK / KYLRUM 04</span><time id="clock">--:--:--</time></div>
+    </header>
+
+    <nav class="step-nav" aria-label="Simuleringens fyra delar">
+      <button class="step-button active" data-step="architecture" aria-current="step"><span>01</span><b>Arkitektur</b><small>Utforska systemet</small></button>
+      <button class="step-button" data-step="attack"><span>02</span><b>Angrepp</b><small>Följ händelsekedjan</small></button>
+      <button class="step-button" data-step="improved"><span>03</span><b>Förbättrad arkitektur</b><small>Begränsa åtkomst</small></button>
+      <button class="step-button" data-step="measures"><span>04</span><b>Säkerhetsåtgärder</b><small>Prova skydden</small></button>
+    </nav>
+
+    <section class="workspace" aria-label="Interaktiv IoT-simulering">
+      <div class="scene-panel">
+        <div class="scene-heading"><div><span class="overline" id="scene-kicker">SYSTEMÖVERSIKT</span><h1 id="scene-title">Kylrum · butik 04</h1><p id="scene-subtitle">Välj en del i modellen för att följa informationen genom systemet.</p></div><div class="scene-controls"><button id="scene-reset" type="button" title="Återställ kameran">⟲ <span>Återställ vy</span></button><span class="live-state"><i></i> LIVE</span></div></div>
+        <div class="scene-viewport">
+          <canvas id="cold-room" aria-label="3D-modell av kylrum med klickbara IoT-komponenter"></canvas>
+          <div class="scene-overlay top-left"><b>CR-04</b><span>KYLRUM · SIMULERAD ANLÄGGNING</span></div>
+          <div class="scene-overlay bottom-left"><span class="legend"><i class="legend-data"></i> Mätdata</span><span class="legend"><i class="legend-command"></i> Styrsignal</span><span class="legend"><i class="legend-risk"></i> Angreppsväg</span></div>
+          <div class="scene-instruction">Dra för att rotera · rulla för att zooma · klicka på en komponent</div>
+          <div id="scene-error" class="scene-error" hidden>3D-grafik kunde inte starta. Öppna sidan i en webbläsare med WebGL-stöd.</div>
+        </div>
+        <div class="scene-footer"><span id="scene-caption">Kylrummet är en förenklad undervisningsmodell. Externa noder visas i samma 3D-scen.</span><button id="show-flow" type="button">Visa informationsflöde <b>↗</b></button></div>
+      </div>
+
+      <aside class="control-rail">
+        <section class="telemetry" aria-label="Temperatur och systemstatus">
+          <div class="telemetry-top"><span class="rail-label">TEMPERATUR I KYLRUMMET</span><span class="alarm-chip" id="alarm-chip"><i></i><b id="alarm-label">LARM AKTIVT</b></span></div>
+          <div class="temp-row"><strong><span id="temperature">4,0</span><small>°C</small></strong><div class="temp-target">MÅL<b id="target-label">4,0 °C</b></div></div>
+          <div class="chart-wrap"><canvas id="chart" aria-label="Temperaturhistorik"></canvas><div class="chart-scale"><span>2 °C</span><span>5 °C</span><span>NU</span></div></div>
+          <div class="telemetry-bottom"><span class="system-status"><i id="status-dot"></i><b id="status-text">NORMAL DRIFT</b></span><span id="mode-readout">Kylning regleras</span></div>
+        </section>
+
+        <section class="step-content" aria-live="polite">
+          <div class="step-content-heading"><span class="rail-label" id="panel-kicker">DEL 01 · ARKITEKTUR</span><span id="step-status" class="step-status">UTFORSKA</span></div>
+          <h2 id="panel-title">Så hänger systemet ihop</h2>
+          <p id="panel-copy" class="panel-copy">Kylsystemet samlar mätvärden, fattar beslut och styr fysisk utrustning. Klicka på en komponent i modellen för en kort förklaring.</p>
+          <div id="dynamic-panel" class="dynamic-panel"></div>
+        </section>
+
+        <section class="inspector" aria-live="polite">
+          <div class="inspector-heading"><span class="rail-label">KOMPONENTINFO</span><span class="inspect-dot"></span></div>
+          <div class="inspector-body"><div class="component-icon" id="component-icon">◎</div><div><h3 id="component-name">Välj en komponent</h3><p id="component-description">Klicka direkt på en del av 3D-modellen så visas dess funktion här.</p><div class="component-meta"><span id="component-location">—</span><b id="component-role">Systemdel</b></div></div></div>
+        </section>
+
+        <div class="rail-actions"><button id="pause-button" type="button">Ⅱ Pausa simulering</button><button id="reset-button" type="button" title="Återställ alla värden">Återställ</button></div>
+        <p class="local-note"><span>ⓘ</span> Helt simulerat. Inga riktiga kylsystem eller nätverk påverkas.</p>
+      </aside>
+    </section>
+  </main>
+</body>
+</html>
