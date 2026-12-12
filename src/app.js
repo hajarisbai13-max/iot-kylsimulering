@@ -1,55 +1,327 @@
-import { initialState, step, statusFor } from './simulation.js';
-import { updateScene, setVisualizationMode } from './scene3d.js';
+import { initialState, step } from './simulation.js';
+import { updateScene, setVisualizationMode, setScenarioVisual } from './scene3d.js';
 
 const $ = (id) => document.getElementById(id);
-const stageInfo = {
-  architecture: {kicker:'DEL 01 · ARKITEKTUR',title:'Så hänger systemet ihop',copy:'Kylsystemet samlar mätvärden, fattar beslut och styr fysisk utrustning. Klicka på en komponent i modellen för en kort förklaring.',status:'UTFORSKA',scene:'SYSTEMÖVERSIKT',subtitle:'Välj en del i modellen för att följa informationen genom systemet.'},
-  attack: {kicker:'DEL 02 · SIMULERAT ANGREPP',title:'Följ ett obehörigt försök',copy:'I detta undervisningsscenario nås fjärråtkomsten och ett kommando ändrar regulatorns inställningar. Följ den markerade vägen genom modellen.',status:'RISKSCENARIO',scene:'ANGREPPSSIMULERING',subtitle:'Den orange vägen visar den illustrativa angreppsvägen i scenariot.'},
-  improved: {kicker:'DEL 03 · FÖRBÄTTRAD ARKITEKTUR',title:'Begränsa vägen in',copy:'Jämför med en arkitektur där fjärråtkomst, nätverk och kylutrustning är tydligare avgränsade. Skyddszonerna visas direkt i 3D-modellen.',status:'SKYDDAD DESIGN',scene:'FÖRBÄTTRAD ARKITEKTUR',subtitle:'Gröna markeringar visar avgränsning och begränsad åtkomst.'},
-  measures: {kicker:'DEL 04 · SÄKERHETSÅTGÄRDER',title:'Prova skydden',copy:'Slå på och av åtgärderna och kör samma simulerade försök igen. Övervakning kan upptäcka en avvikelse men stoppar inte i sig ett kommando.',status:'INTERAKTIVT TEST',scene:'TESTA SKYDDSÅTGÄRDER',subtitle:'Aktivera skydd och se var den simulerade vägen stoppas.'}
+const scenarios = {
+  sensor: {
+    title: 'Manipulering av sensoråterkoppling', short: 'Falska mätvärden', icon: '◉',
+    path: ['Temperaturgivare', 'Nätverk', 'Regulator'], target: 'sensor',
+    effect: 'Regulatorn får fel mätvärde och styr på fel underlag. Underlaget beskriver att kompressorns varvtal kan pendla. Temperaturkurvan visar en förenklad modell av följden, inte ett uppmätt fall. Den här vägen visar kommunikationsmanipulation; dokumentet nämner även analog störning, som segmentering inte säkert stoppar.',
+    source: 'Möjlig manipulation av sensoråterkoppling, bland annat genom kommunikation eller störd analog givare.'
+  },
+  actuator: {
+    title: 'Manipulering av ställdon och styrlogik', short: 'Ändrade styrparametrar', icon: '◈',
+    path: ['Fjärråtkomst', 'Nätverk', 'Frekvensomriktare'], target: 'compressor',
+    effect: 'Kompressorns styrning manipuleras. Modellen visar hur ändrat eller stoppat varvtal påverkar aggregatet och hur kylrummets temperatur därefter kan stiga. Underlaget beskriver även skadliga varvtal och risk för fysisk motorskada.',
+    source: 'Ett exponerat gränssnitt eller nätverksåtkomst kan ge möjlighet att ändra frekvensomriktarens parametrar.'
+  },
+  command: {
+    title: 'Kapning av överordnade styrkommandon', short: 'Ändrade styrkommandon', icon: '⇢',
+    path: ['Fjärråtkomst', 'Nätverk', 'Regulator', 'Avfrostning'], target: 'controller',
+    effect: 'Ett falskt kommando når regleringen. Som ett tydligt undervisningsexempel förlängs avfrostningen och temperaturen börjar stiga. Dokumentets notering om det franska fallet är osäker, så detta visas inte som en bekräftad rekonstruktion.',
+    source: 'Överordnade styrkommandon kan förfalskas via externa anslutningar med bristande skydd.'
+  }
 };
-const freshState = () => ({...initialState(), alarmEnabled:true, operatingMode:'Kylning', monitorAlarm:false, incident:'', routeState:null, history:Array(42).fill(4), security:{auth:true,remote:true,segment:true,updates:true,monitor:true}});
-let state=freshState(), currentStage='architecture', paused=false;
 
-function fmt(n){return Number(n).toLocaleString('sv-SE',{minimumFractionDigits:1,maximumFractionDigits:1});}
-function renderChart(){const c=$('chart'),r=c.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);if(!r.width)return;c.width=Math.round(r.width*d);c.height=Math.round(r.height*d);const x=c.getContext('2d');x.scale(d,d);const w=r.width,h=r.height,min=0,max=9,y=v=>h-((v-min)/(max-min))*h;
-  x.fillStyle='#15372d';x.fillRect(0,y(5),w,y(2)-y(5));x.strokeStyle='#304344';x.lineWidth=1;x.setLineDash([3,4]);[2,5].forEach(v=>{x.beginPath();x.moveTo(0,y(v));x.lineTo(w,y(v));x.stroke();});x.setLineDash([]);
-  x.beginPath();state.history.forEach((v,i)=>{const px=i/(state.history.length-1)*w;i?x.lineTo(px,y(v)):x.moveTo(px,y(v));});x.strokeStyle=state.temperature>5?'#ed8f6e':'#55cb97';x.lineWidth=2;x.stroke();
-}
-function setInspector(component){if(!component)return;$('component-icon').textContent=component.icon||'◉';$('component-name').textContent=component.title||component.name||'Systemkomponent';$('component-description').textContent=component.description||'Den här delen samverkar med kylsystemets övriga komponenter.';$('component-location').textContent=component.location||'IoT-arkitektur';$('component-role').textContent=component.role||'Systemdel';}
-function status(){if(!state.alarmEnabled&&state.temperature>5)return{label:'LARM AVSTÄNGT · AVVIKELSE',kind:'critical',mode:'Temperaturen stiger utan lokalt larm'};if(state.defrost)return{label:'AVFROSTNING PÅGÅR',kind:'warning',mode:'Värmeelement påverkar temperaturen'};if(state.temperature>5)return{label:state.alarmEnabled?'TEMPERATURLARM':'TEMPERATURAVVIKELSE',kind:'critical',mode:'Kontrollera kylning och dörr'};if(!state.alarmEnabled)return{label:'LARM AVSTÄNGT',kind:'warning',mode:'Varningar visas inte'};if(state.doorOpen)return{label:'DÖRR ÖPPEN',kind:'warning',mode:'Varm luft påverkar kylrummet'};return{label:'NORMAL DRIFT',kind:'normal',mode:'Kylning regleras'};}
-function renderTelemetry(){const s=status();$('temperature').textContent=fmt(state.temperature);$('target-label').textContent=`${fmt(state.target)} °C`;$('status-text').textContent=s.label;$('status-text').parentElement.className=`system-status ${s.kind}`;$('mode-readout').textContent=s.mode;$('alarm-label').textContent=state.alarmEnabled?'LARM AKTIVT':'LARM AV';$('alarm-chip').className=`alarm-chip ${state.alarmEnabled?'':'off'}`;renderChart();}
+const stageInfo = {
+  architecture: {
+    kicker: 'DEL 01 · ARKITEKTUR', title: 'Så hänger systemet ihop',
+    copy: 'Lär dig vilka delar kylsystemet består av och hur mätvärden och styrsignaler rör sig mellan dem.',
+    status: 'LÄRANDEMÅL', scene: 'SYSTEMÖVERSIKT',
+    subtitle: 'Klicka på en del av modellen för att läsa om dess funktion.'
+  },
+  attack: {
+    kicker: 'DEL 02 · ANGREPP', title: 'Tre sätt att påverka systemet',
+    copy: 'Välj ett angrepp, följ stegen och se reaktionen i kylrummet.',
+    status: 'SIMULERA', scene: 'ANGREPPSSIMULERING',
+    subtitle: 'Rött markerar målet. Den pulserande linjen visar den simulerade angreppsvägen.'
+  },
+  secure: {
+    kicker: 'DEL 03 · FÖRBÄTTRA SÄKERHETEN', title: 'Bygg skydd och testa igen',
+    copy: 'Lär dig hur en säkrare arkitektur och konkreta åtgärder begränsar åtkomst. Prova samma valda scenario igen.',
+    status: 'JÄMFÖR FÖRE / EFTER', scene: 'SKYDDAD ARKITEKTUR',
+    subtitle: 'Grönt visar var ett aktivt skydd begränsar vägen.'
+  }
+};
 
-const explanations={sensor:{icon:'◉',title:'Temperatursensor',description:'Sensorn mäter temperaturen och skickar ett mätvärde till regulatorn. Om mätvärdet är fel eller manipulerat kan beslutet bygga på fel information.',location:'I kylrummet · T-01',role:'Mätdata'},sensor_return:{icon:'◉',title:'Returluftgivare',description:'Mäter luften på väg tillbaka mot förångaren. Sensorer rapporterar värden; de fattar inte själva beslut.',location:'Vid förångaren · T-02',role:'Kontrollmätning'},controller:{icon:'▣',title:'Regulator / styrenhet',description:'Jämför sensorernas värden med inställningarna och skickar styrsignaler. Ändrade inställningar kan påverka hela kylförloppet.',location:'Styrskåp · C-04',role:'Beslut och styrning'},compressor:{icon:'◈',title:'Kompressor och kondensor',description:'Kompressorn cirkulerar köldmediet. Kondensorn lämnar värme till omgivningen.',location:'Utanför kylrummet · K-04',role:'Kylkrets'},evaporator:{icon:'❄',title:'Förångare och fläktar',description:'Förångaren tar upp värme. Fläktarna sprider den kalla luften i kylrummet.',location:'Övre bakvägg',role:'Kylning och luftflöde'},defrost:{icon:'♨',title:'Avfrostningsvärmare',description:'Värmeelementet smälter frost som byggts upp. Under avfrostning stiger temperaturen tillfälligt.',location:'Under förångaren',role:'Fysiskt ställdon'},actuator:{icon:'⇢',title:'Elektronisk ventil',description:'Regulatorn skickar en signal som öppnar eller stänger ventilen. Ställdonet utför den fysiska åtgärden; det fattar inte själv beslutet.',location:'Köldmedierör · vid förångaren',role:'Ställdon'},alarm:{icon:'◉',title:'Larm',description:'Temperaturlarm kan uppmärksamma personal på att kylutrymmet blivit för varmt. Ett avstängt larm kan göra att en avvikelse märks senare.',location:'Vid dörrkarmen',role:'Varning'},network:{icon:'⌁',title:'Butikens nätverk',description:'Förbinder regulatorer och systemhanterare och kan föra information vidare. Hur nätet delas upp påverkar vilka delar som kan nå varandra.',location:'Förbindelse mellan IT och OT',role:'Kommunikation'},cloud:{icon:'☁',title:'Molntjänst',description:'Kan samla och analysera data från butiker så att temperaturer och larm kan följas centralt. Tjänsten innebär också en extern anslutning som behöver skyddas.',location:'Extern tjänst · simulerad nod',role:'Samlad övervakning'},remote:{icon:'↗',title:'Fjärråtkomst',description:'Gör att behörig personal kan se larm och ändra inställningar på distans. En oskyddad eller alltför öppen fjärrväg kan bli en möjlig ingång.',location:'Utanför butikens nät',role:'Fjärrövervakning och styrning'}};
-function flowList(){return `<div class="flow-list"><div class="flow-item"><span class="flow-icon">◉</span><div><b>Sensorer</b><small>Mäter temperatur och skickar värden</small></div><em>MÄTER</em></div><div class="flow-item"><span class="flow-icon">▣</span><div><b>Regulatorer och systemhanterare</b><small>Jämför värden, styr lokalt och samlar larm</small></div><em>BESLUT</em></div><div class="flow-item"><span class="flow-icon">⇢</span><div><b>Ställdon</b><small>Ventil, fläkt eller värmeelement agerar</small></div><em>UTFÖR</em></div><div class="flow-item"><span class="flow-icon">☁</span><div><b>Nätverk, moln och fjärråtkomst</b><small>För vidare status och fjärrkommandon</small></div><em>FÖRBINDER</em></div></div><p class="scenario-note">Informationsflödet och komponenterna bygger på underlaget. Moln- och fjärrnoder är konceptuella delar i en lokal simulering.</p>`;}
-function switchControl(key,label,detail){return `<div class="switch-row"><div class="switch-text"><b>${label}</b><small>${detail}</small></div><button class="switch" type="button" role="switch" aria-checked="${state.security[key]}" data-security="${key}" aria-label="${label}"><span></span></button></div>`;}
-function attackControls(){return `<div class="action-grid"><button class="action-card danger" data-action="target"><b>Höj temperaturmålet</b><small>Regulatorn får ett nytt börvärde</small></button><button class="action-card danger" data-action="defrost"><b>Växla avfrostning</b><small>Ställdonet påverkar temperaturen</small></button><button class="action-card danger" data-action="alarm"><b>Växla larm</b><small>Varningar kan tystas</small></button><button class="action-card danger" data-action="mode"><b>Ändra driftläge</b><small>Ändrar simulerad styrning</small></button></div><button id="run-attack" class="attempt-button">▷ Simulera obehörig åtkomst</button><div class="attack-route"><span>Fjärråtkomst</span><b>→</b><span>Nätverk</span><b>→</b><span>Styrenhet</span><b>→</b><span>Ställdon</span></div><div id="incident-log" class="attack-log" ${state.incident?'':'hidden'}>${state.incident}</div><p class="scenario-note"><strong>Scenario, inte verkligt angrepp:</strong> vägen illustrerar möjliga konsekvenser utifrån underlaget. Den fastslår inte en bekräftad teknisk angreppsväg i det franska fallet.</p>`;}
-function improvedPanel(){return `<div class="flow-list"><div class="flow-item"><span class="flow-icon">↗</span><div><b>Fjärråtkomst begränsad</b><small>Godkända anslutningar och användare</small></div><em>AVGRÄNSAD</em></div><div class="flow-item"><span class="flow-icon">⌁</span><div><b>Separat kylsystemsnät</b><small>Segmentering begränsar spridning</small></div><em>ISOLERAT</em></div><div class="flow-item"><span class="flow-icon">▣</span><div><b>Regulator och ställdon</b><small>Behörigheter begränsas till uppgiften</small></div><em>BEGRÄNSAD</em></div></div><div class="attack-route"><span>Fjärråtkomst</span><b>→</b><span>Kontrollerad gräns</span><b>⊣</b><span>OT-nät</span></div><p class="scenario-note">Skyddszonerna illustrerar segmentering och begränsad fjärråtkomst. De är inte en driftsatt nätverkskonfiguration.</p>`;}
-function measuresPanel(){return `<div class="protection-list">${switchControl('auth','Stark autentisering','Gör det svårare att ta över en användares konto.')}${switchControl('remote','Begränsad fjärråtkomst','Tillåt bara godkända anslutningssätt och användare.')}${switchControl('segment','Nätverkssegmentering','Begränsa kommunikation mellan nätverksdelar.')}${switchControl('updates','Säkerhetsuppdateringar','Åtgärda kända sårbarheter och testa uppdateringar.')}${switchControl('monitor','Övervakning och loggning','Upptäck avvikelser och spara händelser för utredning.')}</div><button id="run-attack" class="attempt-button">▷ Testa simulerat åtkomstförsök</button><div class="attack-route"><span>Fjärråtkomst</span><b>→</b><span>Nätverk</span><b>→</b><span>Styrenhet</span></div><p class="scenario-note">Skydd kan stoppa eller begränsa åtkomst. Övervakning upptäcker och loggar, men blockerar inte ensam ett kommando.</p>`;}
-function renderStage(){const info=stageInfo[currentStage];document.querySelectorAll('.step-button').forEach(b=>{b.classList.toggle('active',b.dataset.step===currentStage);if(b.dataset.step===currentStage)b.setAttribute('aria-current','step');else b.removeAttribute('aria-current');});$('panel-kicker').textContent=info.kicker;$('panel-title').textContent=info.title;$('panel-copy').textContent=info.copy;$('step-status').textContent=info.status;$('step-status').className=`step-status ${currentStage==='attack'?'warning':''}`;$('scene-kicker').textContent=info.scene;$('scene-subtitle').textContent=info.subtitle;document.querySelector('.scene-viewport').dataset.mode=currentStage;
-  $('dynamic-panel').innerHTML=currentStage==='architecture'?flowList():currentStage==='attack'?attackControls():currentStage==='improved'?improvedPanel():measuresPanel();
-  setVisualizationMode(currentStage,state.security,state.routeState);}
-function render(){renderTelemetry();$('pause-button').textContent=paused?'▶ Fortsätt':'Ⅱ Pausa simulering';$('alarm-chip').setAttribute('title',state.alarmEnabled?'Temperaturlarm är aktivt':'Larmet är avstängt i simuleringen');updateScene({defrost:state.defrost,temperature:state.temperature,doorOpen:state.doorOpen,alarmEnabled:state.alarmEnabled,operatingMode:state.operatingMode});}
-
-function setStage(stage){if(stage!==currentStage&&stage!=='attack'){const security=state.security;state=freshState();state.security=security;}currentStage=stage;state.routeState=null;render();renderStage();}
-document.querySelectorAll('.step-button').forEach(button=>button.addEventListener('click',()=>setStage(button.dataset.step)));
-document.querySelector('#dynamic-panel').addEventListener('click',event=>{
-  const sw=event.target.closest('[data-security]');if(sw){const key=sw.dataset.security;state.security={...state.security,[key]:!state.security[key]};renderStage();return;}
-  const action=event.target.closest('[data-action]')?.dataset.action;if(action){if(action==='target'){state.target=7;state.operatingMode='Varmare börvärde';}if(action==='defrost')state.defrost=!state.defrost;if(action==='alarm')state.alarmEnabled=!state.alarmEnabled;if(action==='mode'){state.operatingMode=state.operatingMode==='Nedstängd'?'Kylning':'Nedstängd';if(state.operatingMode==='Nedstängd')state.target=7;}state.incident=`Ändring simulerad: ${action==='target'?'temperaturmålet höjdes':action==='defrost'?'avfrostningen ändrades':action==='alarm'?'larmläget ändrades':'driftläget ändrades'}. Följ temperatur, larm och modellens markeringar.`;state.routeState='attack';render();renderStage();return;}
-  if(event.target.closest('#run-attack'))runAttempt();
+const freshState = (security) => ({
+  ...initialState(), alarmEnabled: true, operatingMode: 'Kylning', monitorAlarm: false,
+  incident: '', routeState: 'idle', attackScenario: null, blockedAt: null,
+  history: Array(42).fill(4), attackTicks: 0, attackProgress: 0, attackApplied: false,
+  sensorInput: 1, reportedSensorTemperature: null, compressorSpeed: 70, speedInput: 20,
+  intendedCommand: 'Kylning', receivedCommand: 'Kylning', actuatorTarget: 'vfd', communicationLink: 'DCS/HMI → nätverk',
+  security: security || {auth: true, remote: true, segment: true, updates: true, monitor: true}
 });
-function runAttempt(){if(currentStage==='attack'){state.target=7;state.defrost=true;state.alarmEnabled=false;state.operatingMode='Förlängd avfrostning';state.routeState='attack';state.incident='<b>ÅTKOMST SIMULERAD.</b> Fjärrvägen når styrenheten. Börvärdet ändras, avfrostningen aktiveras och larmet tystas. Temperaturen stiger över tid; en avvikelse kan därför förbli oupptäckt.';render();renderStage();return;}
-  const s=state.security;let block='';if(s.auth)block='stark autentisering';else if(s.remote)block='begränsad fjärråtkomst';else if(s.updates)block='uppdaterad fjärrtjänst';else if(s.segment)block='nätverkssegmentering';
-  if(block){state.routeState='blocked';state.incident=`<b>FÖRSÖKET STOPPAT.</b> ${block} begränsar vägen innan ett styrkommando når ställdonen. Temperatur och driftläge ändras inte.${s.monitor?' Händelsen loggas.':''}`;}
-  else{state.routeState='attack';state.target=7;state.defrost=true;state.alarmEnabled=false;state.operatingMode='Förlängd avfrostning';state.incident=`<b>ÅTKOMST SIMULERAD.</b> Inget av de valda förebyggande skydden stoppade försöket. ${s.monitor?'Övervakningen registrerar avvikelsen men stoppar inte kommandot.':''} Följ temperatur och larm.`;}
-  render();renderStage();const log=$('dynamic-panel').querySelector('#incident-log');if(log){log.innerHTML=state.incident;log.hidden=false;}else{$('dynamic-panel').insertAdjacentHTML('beforeend',`<div class="attack-log">${state.incident}</div>`);}}
+let state = freshState(), currentStage = 'architecture', selectedScenario = 'sensor';
+let attackRunToken=0;
 
-document.querySelector('#pause-button').addEventListener('click',()=>{paused=!paused;render();});
-document.querySelector('#reset-button').addEventListener('click',()=>{state=freshState();paused=false;render();renderStage();});
+function fmt(n) { return Number(n).toLocaleString('sv-SE', {minimumFractionDigits: 1, maximumFractionDigits: 1}); }
+
+function renderChart() {
+  const c = $('chart'), r = c.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2);
+  if (!r.width) return;
+  c.width = Math.round(r.width*d); c.height = Math.round(r.height*d);
+  const x = c.getContext('2d'); x.scale(d,d);
+  const w=r.width,h=r.height,y=v=>h-(v/9)*h;
+  x.fillStyle='#15372d'; x.fillRect(0,y(5),w,y(2)-y(5));
+  x.strokeStyle='#304344'; x.lineWidth=1; x.setLineDash([3,4]);
+  [2,5].forEach(v=>{x.beginPath();x.moveTo(0,y(v));x.lineTo(w,y(v));x.stroke();}); x.setLineDash([]);
+  x.beginPath(); state.history.forEach((v,i)=>{const px=i/(state.history.length-1)*w;i?x.lineTo(px,y(v)):x.moveTo(px,y(v));});
+  x.strokeStyle=state.temperature>5?'#ed8f6e':state.attackScenario==='sensor'?'#ecc06f':'#55cb97'; x.lineWidth=2; x.stroke();
+}
+
+function status() {
+  if(state.routeState==='blocked') return {label:'ANGREPP STOPPAT',kind:'normal',mode:`Skydd vid ${state.blockedAt==='network'?'nätverksgränsen':state.blockedAt==='remote'?'fjärråtkomsten':'komponenten'}`};
+  if (state.attackScenario==='sensor'&&state.attackApplied) return {label:'MÄTDATA MANIPULERAS',kind:'warning',mode:'Kompressorn reglerar instabilt'};
+  if (state.compressorStopped) return {label:'KOMPRESSOR STOPPAD',kind:'critical',mode:'Kylning har upphört'};
+  if (state.attackScenario==='actuator'&&state.attackApplied&&state.compressorSpeed<40) return {label:'STYRNING ÄNDRAD',kind:'warning',mode:`Kompressor ${fmt(state.compressorSpeed)} % · kylningen minskar`};
+  if (!state.alarmEnabled && state.temperature>5) return {label:'LARM AV · TEMPERATURAVVIKELSE',kind:'critical',mode:'Avvikelsen visas inte av larmet'};
+  if (state.defrost) return {label:'AVFROSTNING PÅGÅR',kind:'warning',mode:'Värmeelement påverkar temperaturen'};
+  if (state.temperature>5) return {label:'TEMPERATURLARM',kind:'critical',mode:'Kontrollera kylning och driftläge'};
+  return {label:'NORMAL DRIFT',kind:'normal',mode:'Kylning regleras'};
+}
+
+function renderTelemetry() {
+  const s=status(); $('temperature').textContent=fmt(state.temperature); $('target-label').textContent=`${fmt(state.target)} °C`;
+  $('status-text').textContent=s.label; $('status-text').parentElement.className=`system-status ${s.kind}`;
+  $('mode-readout').textContent=s.mode; $('alarm-label').textContent=state.alarmEnabled?'LARM AKTIVT':'LARM AV';
+  $('alarm-chip').className=`alarm-chip ${state.alarmEnabled?'':'off'}`;
+  $('alarm-chip').title=state.alarmEnabled?'Temperaturlarm är aktivt':'Larmet är avstängt i simuleringen';
+  renderChart();
+}
+
+const explanations = {
+  sensor:{icon:'◉',title:'Temperatursensor',description:'Sensorn mäter temperaturen och skickar ett mätvärde till regulatorn. Den fattar inte själv beslut.',location:'I kylrummet · T-01',role:'MÄTER'},
+  sensor_return:{icon:'◉',title:'Returluftgivare',description:'Mäter luften på väg tillbaka mot förångaren. Sensorer rapporterar värden; de fattar inte själva beslut.',location:'Vid förångaren · T-02',role:'MÄTER'},
+  controller:{icon:'▣',title:'Regulator / styrenhet',description:'Jämför sensorvärden med inställningarna och skickar styrsignaler till kylsystemets delar.',location:'Styrskåp · C-04',role:'FATTAR BESLUT'},
+  compressor:{icon:'◈',title:'Kompressor och kondensor',description:'Kompressorn cirkulerar köldmediet. Kondensorn lämnar värmen till omgivningen.',location:'Utanför kylrummet · K-04',role:'KYLKRETS'},
+  evaporator:{icon:'❄',title:'Förångare och fläktar',description:'Förångaren tar upp värme. Fläktarna sprider den kalla luften i kylrummet.',location:'Övre bakvägg',role:'KYLNING'},
+  defrost:{icon:'♨',title:'Avfrostningsvärmare',description:'Värmeelementet smälter frost som byggts upp. Under avfrostning stiger temperaturen tillfälligt.',location:'Under förångaren',role:'STÄLLDON'},
+  actuator:{icon:'⇢',title:'Elektronisk ventil',description:'Regulatorn skickar en signal som öppnar eller stänger ventilen. Ställdonet utför åtgärden.',location:'Köldmedierör · förångare',role:'STÄLLDON'},
+  alarm:{icon:'◉',title:'Dörr- och temperaturlarm',description:'Larmet uppmärksammar personal när temperaturen lämnar gränsvärden eller dörren står öppen för länge.',location:'Vid dörrkarmen',role:'VARNAR'},
+  network:{icon:'⌁',title:'Butikens nätverk',description:'Förbinder sensorer, regulatorer och systemhanterare. Segmentering kan begränsa vilka delar som kan nå varandra.',location:'Nätverksgräns · OT',role:'FÖRBINDER'},
+  cloud:{icon:'☁',title:'Molntjänst',description:'Kan samla och analysera data från flera butiker. Den externa anslutningen behöver skyddas.',location:'Extern tjänst · simulerad nod',role:'SAMORDNAR'},
+  remote:{icon:'↗',title:'Fjärråtkomst',description:'Gör att behörig personal kan se larm och ändra inställningar på distans.',location:'Utanför butikens nät',role:'FJÄRRÅTKOMST'}
+};
+function setInspector(component) {
+  if(!component)return;
+  $('component-icon').textContent=component.icon||'◉'; $('component-name').textContent=component.title||'Systemkomponent';
+  $('component-description').textContent=component.description||'Den här delen samverkar med kylsystemets övriga komponenter.';
+  $('component-location').textContent=component.location||'IoT-arkitektur'; $('component-role').textContent=component.role||'SYSTEMDEL';
+  $('inspector').classList.add('has-selection');
+}
+
+function flowList() {
+  return `<div class="architecture-flow" aria-label="Informations- och styrflöde">
+    <div class="flow-step"><span class="flow-number">1</span><div><b>Sensorer mäter</b><small>Temperatur och andra värden</small></div><em>MÄTDATA ↑</em></div><i class="flow-arrow">↓</i>
+    <div class="flow-step"><span class="flow-number">2</span><div><b>Regulatorn beslutar</b><small>Jämför med systemets inställningar</small></div><em>LOKALT BESLUT</em></div><i class="flow-arrow">↓</i>
+    <div class="flow-step"><span class="flow-number">3</span><div><b>Ställdon agerar</b><small>Ventil, fläkt eller värmeelement</small></div><em>STYRSIGNAL ↓</em></div>
+    <div class="flow-side"><span>Butiksnätverk ↔ systemhanterare ↔ molntjänst</span><span>Fjärråtkomst kan visa larm och ändra inställningar</span></div>
+  </div><p class="scenario-note">Nätverk, moln och fjärråtkomst visas som konceptuella noder i den lokala modellen.</p>`;
+}
+
+function scenarioCards() {
+  return `<div class="attack-options" role="group" aria-label="Välj attackscenario">${Object.entries(scenarios).map(([id,s])=>
+    `<button class="scenario-card ${id===selectedScenario?'selected':''}" type="button" data-scenario="${id}" aria-pressed="${id===selectedScenario}"><span class="scenario-icon">${s.icon}</span><span><b>${s.title}</b><small>${({sensor:'Fel mätvärde skickas till regulatorn.',actuator:'Kompressorns styrvärde ändras.',command:'Ett annat styrkommando skickas.'})[id]}</small></span><i>${id===selectedScenario?'VALD':'VÄLJ'}</i></button>`).join('')}</div>
+    ${attackControlsMarkup()}
+    ${attackTimelineMarkup()}
+    <div class="attack-actions"><button id="run-scenario" class="attempt-button danger-button" ${state.attackProgress>0||selectedScenario==='command'&&state.receivedCommand==='Kylning'?'disabled':''}>▷ Starta simuleringen</button><button id="reset-scenario" class="attempt-button reset-attack">↻ Prova igen</button></div>
+    ${state.attackProgress>=4?reflectionMarkup():''}`;
+}
+
+function attackControlsMarkup(){
+  if(selectedScenario==='sensor')return `<div class="game-control"><div class="game-control-heading"><b>1 · Ändra mätvärdet</b><span>GIVARE</span></div><p>Välj vad den manipulerade givaren rapporterar.</p><div class="signal-pair"><div><small>Verklig temperatur</small><b id="attack-actual-temperature">${fmt(state.temperature)} °C</b></div><div class="signal-spoof"><small>Givaren rapporterar</small><b><output id="sensor-input-output">${fmt(state.sensorInput)}</output> °C</b></div></div><label class="range-control">Givarens simulerade värde <input type="range" min="-2" max="9" step="0.5" value="${state.sensorInput}" data-attack-input="sensor" aria-label="Simulerat temperaturvärde från sensorn"><span><i>-2 °C</i><i>9 °C</i></span></label></div>`;
+  if(selectedScenario==='actuator')return `<div class="game-control"><div class="game-control-heading"><b>1 · Ändra kompressorns styrvärde</b><span>STÄLLDON</span></div><p>Välj ett nytt simulerat varvtal för kompressorn.</p><div class="signal-pair"><div><small>Nuvarande varvtal</small><b id="current-speed">${fmt(state.compressorSpeed)} %</b></div><div class="signal-spoof"><small>Nytt varvtal</small><b><output id="speed-input-output">${fmt(state.speedInput)}</output> %</b></div></div><label class="range-control">Kompressorns simulerade varvtal <input type="range" min="0" max="100" step="5" value="${state.speedInput}" data-attack-input="speed" aria-label="Ändrat kompressorvarvtal"><span><i>0 % · stopp</i><i>100 %</i></span></label></div>`;
+  return `<div class="game-control"><div class="game-control-heading"><b>1 · Ändra styrkommandot</b><span>STYRENHET</span></div><p>Byt ut kylning mot det simulerade avfrostningskommandot.</p><label class="command-control">Styrenheten får<select data-attack-input="command" aria-label="Simulerat styrkommando"><option value="Kylning" ${state.receivedCommand==='Kylning'?'selected':''}>Kylning · normalt</option><option value="Förläng avfrostning" ${state.receivedCommand==='Förläng avfrostning'?'selected':''}>Förläng avfrostning · ändrat</option></select></label><div class="command-compare"><span>Avsett <b>Kylning</b></span><i>→</i><span>Modellens kommando <b id="received-command">${state.receivedCommand}</b></span></div></div>`;
+}
+
+function attackTimelineMarkup(){
+  const steps={
+    sensor:[['Fel mätvärde','Givaren rapporterar ett annat värde.'],['Regleringen ändras','Styrenheten styr efter felaktiga data.'],['Kylrummet påverkas','Kompressorn reagerar och temperaturen ändras.']],
+    actuator:[['Styrvärde ändras','Nytt varvtal skickas till kompressorn.'],['Kompressorn reagerar','Den saktar in eller stannar.'],['Kylrummet påverkas','Minskad kylning gör temperaturen stiga.']],
+    command:[['Kommando ändras','Kylning ersätts med avfrostning.'],['Styrenheten reagerar','Det ändrade kommandot går vidare.'],['Kylrummet påverkas','Värmeelementet startar och temperaturen stiger.']]
+  }[selectedScenario];
+  return `<div class="attack-chain" aria-label="Tre steg i angreppssimuleringen"><div class="chain-heading"><b>Följ i 3D</b><span>ANGREPP → SYSTEM → KYLRUM</span></div>${steps.map(([title,copy],i)=>{const done=state.attackProgress>i+1;const active=state.attackProgress===i+1;return `<div class="chain-step ${done?'done':''} ${active?'current':''}"><span class="chain-index">${done?'✓':i+1}</span><div><b>${title}</b><small>${copy}</small></div><em>${done?'KLAR':active?'NU':'NÄSTA'}</em></div>`;}).join('')}</div>`;
+}
+
+function reflectionMarkup(){
+  const questions={sensor:'Vad händer när styrenheten får fel temperaturvärde?',actuator:'Hur påverkas kylningen när kompressorns varvtal sänks?',command:'Vilken del värmer kylrummet när avfrostningen förlängs?'};
+  return `<div class="attack-reflection"><b>Fundera</b><span>${questions[selectedScenario]}</span></div>`;
+}
+
+function switchControl(key,label,detail) {
+  return `<div class="switch-row"><div class="switch-text"><b>${label}</b><small>${detail}</small></div><button class="switch" type="button" role="switch" aria-checked="${state.security[key]}" data-security="${key}" aria-label="${label}"><span></span></button></div>`;
+}
+function securePanel() {
+  const chosen=scenarios[selectedScenario];
+  return `<div class="secure-layout"><div class="secure-architecture"><b>Skyddad systemväg</b><div class="secure-nodes"><span>Fjärråtkomst</span><i>→</i><span class="guard-node">Säkerhetsgräns</span><i>→</i><span>Separat OT-nät</span><i>→</i><span>Styrenhet & ställdon</span></div><small>Behörighet begränsas till nödvändiga funktioner.</small></div>
+    <div class="protection-list">${switchControl('auth','Stark autentisering','Kontrollerar vem som ansluter.')}${switchControl('remote','Begränsad fjärråtkomst','Tillåt bara godkända anslutningar.')}${switchControl('segment','Nätverkssegmentering','Begränsar vägar mellan nätverksdelar.')}${switchControl('updates','Säkerhetsuppdateringar','Åtgärdar kända sårbarheter.')}${switchControl('monitor','Övervakning och loggning','Upptäcker och sparar avvikelser; stoppar inte ensam angrepp.')}</div></div>
+    <div class="repeat-scenario"><span>Valt scenario: <b>${chosen.title}</b></span><button id="run-scenario" class="attempt-button">▷ Upprepa försöket med skydden</button></div>
+    ${resultMarkup()}
+    <p class="scenario-note">Slå av och på skydden och jämför med angreppsdelen. Ett skydd stoppar bara angreppsvägar som det faktiskt kan påverka.</p>`;
+}
+function resultMarkup() {
+  if(!state.incident)return '';
+  return `<div class="attack-log ${state.routeState==='blocked'?'blocked':''}" role="status" aria-live="polite"><b>${state.routeState==='blocked'?'FÖRSÖKET STOPPAT VID':'SIMULERAT UTFALL'}</b><p>${state.incident}</p></div>`;
+}
+function sceneAttackId(){return state.attackScenario==='actuator'&&state.actuatorTarget==='plc'?'actuatorPlc':state.attackScenario;}
+
+function renderStage() {
+  const info=stageInfo[currentStage];
+  document.querySelectorAll('.step-button').forEach(b=>{b.classList.toggle('active',b.dataset.step===currentStage);if(b.dataset.step===currentStage)b.setAttribute('aria-current','step');else b.removeAttribute('aria-current');});
+  $('panel-kicker').textContent=info.kicker; $('panel-title').textContent=info.title; $('panel-copy').textContent=info.copy;
+  $('step-status').textContent=info.status; $('scene-kicker').textContent=info.scene; $('scene-subtitle').textContent=info.subtitle;
+  document.querySelector('.scene-viewport').dataset.mode=currentStage;
+  $('dynamic-panel').innerHTML=currentStage==='architecture'?flowList():currentStage==='attack'?scenarioCards():securePanel();
+  setVisualizationMode(currentStage,state.security);
+  setScenarioVisual({scenario:sceneAttackId(),status:state.routeState,blockedAt:state.blockedAt});
+  renderTelemetry();
+}
+
+function render() {
+  renderTelemetry();
+  updateAttackReadouts();
+  updateScene({temperature:state.temperature,defrost:state.defrost,alarmEnabled:state.alarmEnabled,compressorStopped:state.compressorStopped,compressorSpeed:state.compressorSpeed,sensorSpoofed:state.attackScenario==='sensor'&&state.attackApplied,attackScenario:state.attackScenario,attackApplied:state.attackApplied});
+  setScenarioVisual({scenario:sceneAttackId(),status:state.routeState,blockedAt:state.blockedAt});
+  $('scene-signal').hidden=!state.attackScenario||state.routeState==='idle';
+  if(!$('scene-signal').hidden) {
+    const s=scenarios[state.attackScenario];
+    $('scene-signal').className=`scene-signal ${state.routeState==='blocked'?'protected':'attacked'}`;
+    const stopNames={remote:'FJÄRRÅTKOMST',network:'NÄTVERKSGRÄNS',compressor:'KOMPRESSOR'};
+    $('scene-signal').textContent=state.routeState==='blocked'?`STOPPAD VID · ${stopNames[state.blockedAt]||'SKYDDSGRÄNS'}`:`ANGREPP · ${s.title.toUpperCase()}`;
+  }
+}
+
+function resetScenarioState(preserveSecurity=true) {
+  attackRunToken++;
+  state=freshState(preserveSecurity?state.security:undefined);
+}
+function setStage(stage) {
+  if(stage===currentStage)return;
+  const security=state.security;
+  const inputs=currentAttackInputs();
+  resetScenarioState(true); state.security=security;Object.assign(state,inputs);
+  currentStage=stage; renderStage(); render();document.querySelector('.control-rail').scrollTop=0;
+}
+function currentAttackInputs(){return {sensorInput:state.sensorInput,speedInput:state.speedInput,receivedCommand:state.receivedCommand,actuatorTarget:state.actuatorTarget,communicationLink:state.communicationLink};}
+
+function protectionForAttack() {
+  const s=state.security;
+  if(selectedScenario==='sensor') {
+    if(s.segment)return {label:'Nätverkssegmentering',at:'network',routeStop:'network'};
+    return null;
+  }
+  if(selectedScenario==='actuator') {
+    if(s.auth)return {label:'Stark autentisering',at:'remote',routeStop:'remote'};
+    if(s.remote)return {label:'Begränsad fjärråtkomst',at:'remote',routeStop:'remote'};
+    if(s.segment)return {label:'Nätverkssegmentering',at:'network',routeStop:'network'};
+    if(s.updates)return {label:'Säkerhetsuppdatering',at:'compressor',routeStop:'compressor'};
+    return null;
+  }
+  if(s.auth)return {label:'Stark autentisering',at:'remote',routeStop:'remote'};
+  if(s.remote)return {label:'Begränsad fjärråtkomst',at:'remote',routeStop:'remote'};
+  if(s.segment)return {label:'Nätverkssegmentering',at:'network',routeStop:'network'};
+  return null;
+}
+
+function runScenario() {
+  const scenario=scenarios[selectedScenario];
+  if(currentStage!=='secure'){
+    if(selectedScenario==='command'&&state.receivedCommand==='Kylning')return;
+    beginInteractiveAttack();return;
+  }
+  const inputs=currentAttackInputs();state=freshState(state.security);Object.assign(state,inputs);state.attackScenario=selectedScenario; state.attackTicks=0;
+  const blocker=protectionForAttack();
+  if(blocker) {
+    state.routeState='blocked'; state.blockedAt=blocker.at;
+    state.incident=`${blocker.label} hindrar den valda angreppsvägen vid ${blocker.at==='remote'?'fjärråtkomsten':blocker.at==='network'?'nätverksgränsen':'den sårbara komponenten'}. Styrenhetens inställningar ändras inte. ${state.security.monitor?'Händelsen registreras i loggen.':''}`;
+  } else {
+    state.routeState='attack'; state.blockedAt=null;
+    applyAttack(selectedScenario);
+    state.incident=`Inget valt förebyggande skydd stoppade försöket. ${state.security.monitor?'Övervakningen upptäcker och loggar avvikelsen men stoppar inte kommandot.':''} ${scenario.effect}`;
+  }
+  renderStage(); render();
+}
+
+function applyAttack(id) {
+  state.attackScenario=id; state.attackApplied=true; state.compressorStopped=false;
+  if(id==='sensor') {
+    state.reportedSensorTemperature=state.sensorInput;
+    state.compressorSpeed=state.sensorInput<state.temperature?20:95;
+    state.operatingMode='Reglerar efter manipulerad givare'; state.alarmEnabled=true;
+  }
+  if(id==='actuator') {
+    state.compressorSpeed=state.speedInput;state.compressorStopped=state.speedInput===0;
+    state.operatingMode=`${state.actuatorTarget==='vfd'?'Frekvensomriktare':'PLC-styrning'} · ${state.speedInput} %`;
+  }
+  if(id==='command') {
+    state.receivedCommand='Förläng avfrostning';state.defrost=true;state.operatingMode='Förlängd avfrostning';
+  }
+}
+
+function beginInteractiveAttack(){
+  const choice=currentAttackInputs();
+  const token=++attackRunToken;
+  state=freshState(state.security);Object.assign(state,choice);
+  state.attackScenario=selectedScenario;state.routeState='attack';state.attackProgress=1;state.attackTicks=0;
+  if(selectedScenario==='sensor')state.reportedSensorTemperature=state.sensorInput;
+  renderStage();render();
+  const progress=(value,apply=false,finish=false)=>{
+    if(token!==attackRunToken)return;
+    state.attackProgress=value;
+    if(apply)applyAttack(selectedScenario);
+    if(finish){
+      const readout=fmt(state.reportedSensorTemperature??state.sensorInput);
+      const speed=fmt(state.compressorSpeed);
+      state.incident=selectedScenario==='sensor'
+        ?`Styrenheten reglerar efter ${readout} °C från givaren medan den verkliga temperaturen visas separat. Kompressorns varvtal ändras och den verkliga temperaturen följer efter i den förenklade modellen.`
+        :selectedScenario==='actuator'
+          ?`Den simulerade frekvensomriktaren har ändrats till ${speed} %. Kompressorn reagerar med ändrad rotation${state.compressorStopped?' och stannar':''}; kylningen minskar och rumstemperaturen kan stiga.`
+          :`Operatörspanelens avsedda kylkommando har ersatts med ”Förläng avfrostning”. Värmeelementet startar och rumstemperaturen stiger i detta pedagogiska exempel.`;
+    }
+    renderStage();render();
+  };
+  setTimeout(()=>progress(2),750);
+  setTimeout(()=>progress(3,true),1500);
+  setTimeout(()=>progress(5,false,true),2250);
+}
+
+function updateAttackReadouts(){
+  const actual=$('attack-actual-temperature');if(actual)actual.textContent=`${fmt(state.temperature)} °C`;
+  const sensor=$('sensor-input-output');if(sensor)sensor.textContent=fmt(state.sensorInput);
+  const speed=$('speed-input-output');if(speed)speed.textContent=fmt(state.speedInput);
+  const currentSpeed=$('current-speed');if(currentSpeed)currentSpeed.textContent=`${fmt(state.compressorSpeed)} %`;
+  const received=$('received-command');if(received)received.textContent=state.receivedCommand;
+  const speedLabel=$('speed-control-label');if(speedLabel)speedLabel.textContent=state.actuatorTarget==='vfd'?'Kompressorns simulerade varvtal':'PLC: simulerad kylbegäran';
+  const run=$('run-scenario');if(run&&currentStage==='attack')run.disabled=state.attackProgress>0||selectedScenario==='command'&&state.receivedCommand==='Kylning';
+}
+
+document.querySelectorAll('.step-button').forEach(button=>button.addEventListener('click',()=>setStage(button.dataset.step)));
+const dynamicPanel=$('dynamic-panel');
+dynamicPanel.addEventListener('input',event=>{
+  const control=event.target.closest('[data-attack-input]');if(!control)return;
+  if(control.dataset.attackInput==='sensor')state.sensorInput=Number(control.value);
+  if(control.dataset.attackInput==='speed')state.speedInput=Number(control.value);
+  if(control.dataset.attackInput==='command')state.receivedCommand=control.value;
+  if(control.dataset.attackInput==='actuator-target')state.actuatorTarget=control.value;
+  if(control.dataset.attackInput==='communication-link')state.communicationLink=control.value;
+  updateAttackReadouts();
+});
+dynamicPanel.addEventListener('click',event=>{
+  const scenarioButton=event.target.closest('[data-scenario]');
+  if(scenarioButton) { attackRunToken++;selectedScenario=scenarioButton.dataset.scenario; const security=state.security; state=freshState(security); renderStage(); render();document.querySelector('.control-rail').scrollTop=0;return; }
+  const sw=event.target.closest('[data-security]');
+  if(sw) { const key=sw.dataset.security; state.security={...state.security,[key]:!state.security[key]}; renderStage(); render(); return; }
+  if(event.target.closest('#reset-scenario')) { attackRunToken++;const security=state.security;state=freshState(security);renderStage();render();document.querySelector('.control-rail').scrollTop=0;return; }
+  if(event.target.closest('#run-scenario')) { runScenario(); }
+});
+
 document.querySelector('#scene-reset').addEventListener('click',()=>window.dispatchEvent(new CustomEvent('kylvakt:reset-view')));
-document.querySelector('#show-flow').addEventListener('click',()=>setInspector({icon:'↗',title:'Så rör sig informationen',description:'Sensorer skickar mätvärden till regulatorn. Regulatorer och systemhanterare samlar data och larm. Styrsignaler går vidare till ställdon; nätverk och fjärråtkomst bär information mellan delar.',location:'Från kylrum till fjärråtkomst',role:'Mätdata upp · styrsignal ned'}));
+document.querySelector('#show-flow').addEventListener('click',()=>{
+  setInspector({icon:'↗',title:'Informationsflödet',description:'Sensorer skickar mätvärden till regulatorn. Regulatorn fattar beslut och skickar signaler till ställdonen. Nätverket förbinder systemets delar med varandra.',location:'Sensor → regulator → ställdon',role:'MÄTDATA UPP · STYRSIGNAL NED'});
+});
 window.addEventListener('kylvakt:component',event=>{const key=event.detail?.id;if(explanations[key])setInspector(explanations[key]);});
 window.addEventListener('resize',renderChart);
-setInterval(()=>{if(!paused){state=step(state);render();}},1200);
+setInterval(()=>{state=step(state);render();},1000);
 setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString('sv-SE');},1000);
-renderStage();render();
+renderStage(); render();
