@@ -1,20 +1,32 @@
-export const initialState = () => ({ temperature: 4, target: 4, defrost: false, doorOpen: false, running: true, history: Array(32).fill(4), ticks: 0 });
+export const initialState = () => ({
+  temperature: 4, target: 4, defrost: false, doorOpen: false, running: true,
+  history: Array(42).fill(4), ticks: 0, compressorStopped: false,
+  attackScenario: null, attackTicks: 0, attackApplied: false, compressorSpeed: 70,
+  sensorInput: 1, reportedSensorTemperature: null
+});
 
 export function step(state) {
-  if (!state.running) return state;
-  const next = { ...state, ticks: state.ticks + 1 };
-  // Deliberately simple teaching model: each tick represents a short simulated interval.
-  const desired = state.defrost ? 7.2 : state.doorOpen ? 6.4 : state.target;
-  const rate = state.defrost ? 0.13 : state.doorOpen ? 0.09 : 0.045;
-  const noise = (Math.random() - 0.5) * 0.06;
-  next.temperature = Math.max(-2, Math.min(9, state.temperature + (desired - state.temperature) * rate + noise));
-  next.history = [...state.history.slice(1), next.temperature];
-  return next;
-}
+  const next={...state,ticks:state.ticks+1};
+  let desired=state.defrost?7.2:state.doorOpen?6.4:state.target;
+  let rate=state.defrost?.11:state.doorOpen?.08:.04;
 
-export function statusFor(state) {
-  if (state.defrost) return { title: 'Avfrostning pågår', detail: 'Värmeelementet höjer temperaturen tillfälligt.', kind: 'warning' };
-  if (state.temperature > 5) return { title: 'Temperaturen är för hög', detail: 'Kontrollera dörren och kylens driftläge.', kind: 'warning' };
-  if (state.doorOpen) return { title: 'Dörren är öppen', detail: 'Kall luft läcker ut och temperaturen stiger.', kind: 'warning' };
-  return { title: 'Fungerar normalt', detail: 'Alla värden ligger inom förväntat intervall.', kind: 'normal' };
+  // Teaching effects are local and schematic. The source describes unstable
+  // compressor speed for manipulated sensor feedback, but not a fixed temperature.
+  if(state.attackScenario==='sensor'&&state.attackApplied) {
+    const sensed=Number(state.reportedSensorTemperature??state.sensorInput??state.temperature);
+    // The local controller reacts to the false reading, while temperature remains the physical value.
+    desired=sensed<state.temperature-.4?8:sensed>state.temperature+.4?2:state.target;
+    rate=.065;
+    next.attackTicks=(state.attackTicks||0)+1;
+  }
+  if(state.attackScenario==='actuator'&&state.attackApplied){desired=state.compressorSpeed<40?8:4;rate=.055;}
+  if(state.compressorStopped) {
+    desired=8;
+    rate=.055;
+  }
+
+  const noise=(Math.random()-.5)*.035;
+  next.temperature=Math.max(-2,Math.min(9,state.temperature+(desired-state.temperature)*rate+noise));
+  next.history=[...state.history.slice(1),next.temperature];
+  return next;
 }
